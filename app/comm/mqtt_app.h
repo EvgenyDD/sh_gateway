@@ -1,8 +1,8 @@
 #ifndef MQTT_APP_H__
 #define MQTT_APP_H__
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 enum
 {
@@ -29,6 +29,10 @@ typedef struct
 
 void mqtt_app_init_client(void);
 int mqtt_queue_publish(const char *topic, const void *payload, uint16_t len, uint8_t qos, uint8_t retain);
+
+bool mqtt_is_sending(void);
+
+void mqtt_app_poll(uint32_t diff_ms);
 
 extern mqtt_dbg_t mqtt_dbg;
 

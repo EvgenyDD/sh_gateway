@@ -6,9 +6,13 @@
 #include "adc.h"
 #include "aht21.h"
 #include "can_driver.h"
+#include "comm/mqtt_app.h"
+#include "comm/pdo_router.h"
+#include "comm/router.h"
+#include "comm/sock_cli.h"
+#include "comm/sock_srv.h"
 #include "config_system.h"
 #include "crc.h"
-#include "emeter.h"
 #include "eth/netconf.h"
 #include "eth/tftp_server.h"
 #include "eth_con/console_udp.h"
@@ -16,22 +20,19 @@
 #include "fram.h"
 #include "fw_header.h"
 #include "i2c_common.h"
-#include "load_switcher.h"
 #include "logger.h"
 #include "lss_cb.h"
-#include "mains_sense.h"
-#include "mqtt_app.h"
-#include "pc.h"
-#include "pdo_router.h"
 #include "platform.h"
-#include "poe_switcher.h"
 #include "prof.h"
 #include "ret_mem.h"
-#include "router.h"
-#include "rtc.h"
-#include "sock_cli.h"
-#include "sock_srv.h"
 #include "spi_common.h"
+#include "tasks/co_cache.h"
+#include "tasks/emeter.h"
+#include "tasks/load_switcher.h"
+#include "tasks/mains_sense.h"
+#include "tasks/pc.h"
+#include "tasks/poe_switcher.h"
+#include "tasks/rtc.h"
 
 extern uint32_t test_v2, can_rx_msg;
 
@@ -158,6 +159,11 @@ static size_t gtwa_write_response(void *object, const char *b, size_t count, uin
 	return count;
 }
 
+static void cb_co_hb_started(uint8_t node_id, uint8_t idx, void *priv) {}
+static void cb_co_hb_to(uint8_t node_id, uint8_t idx, void *priv) {}
+static void cb_co_hb_rst(uint8_t node_id, uint8_t idx, void *priv) {}
+static void cb_co_nmt_change(uint8_t node_id, uint8_t idx, CO_NMT_internalState_t NMTstate, void *priv) {}
+
 __attribute__((noreturn)) void main(void)
 {
 	RCC->AHB1ENR |= RCC_AHB1ENR_CRCEN;
@@ -245,6 +251,10 @@ __attribute__((noreturn)) void main(void)
 	for(uint32_t i = 0; i < 127; i++)
 	{
 		OD_PERSIST_COMM.x1016_consumerHeartbeatTime[i] = ((i + 1) << 16) | 5000;
+		CO_HBconsumer_initCallbackNmtChanged(CO->HBcons, i, CO, cb_co_nmt_change);
+		CO_HBconsumer_initCallbackHeartbeatStarted(CO->HBcons, i, CO, cb_co_hb_started);
+		CO_HBconsumer_initCallbackTimeout(CO->HBcons, i, CO, cb_co_hb_to);
+		CO_HBconsumer_initCallbackRemoteReset(CO->HBcons, i, CO, cb_co_hb_rst);
 	}
 
 	OD_PERSIST_COMM.x1018_identity.UID0 = g_uid[0];
@@ -373,7 +383,9 @@ __attribute__((noreturn)) void main(void)
 					router_add_pdo(&m2, 1);
 				}
 				mains_sense_poll(diff_ms);
+				co_cache_poll(diff_ms);
 				router_poll(diff_ms);
+				mqtt_app_poll(diff_ms);
 
 				static bool prev_mains_sw_0 = false;
 				if(prev_mains_sw_0 != mains_sense_is_on(0))
@@ -427,18 +439,6 @@ __attribute__((noreturn)) void main(void)
 				OD_RAM.x6200_sys_pwr_sensors.u_out = adc_val.vout;
 				OD_RAM.x6200_sys_pwr_sensors.i_load = adc_val.i_sns;
 				OD_RAM.x6200_sys_pwr_sensors.ir = adc_val.ir;
-
-				static uint32_t ct = 0, test_v = 0;
-				ct += diff_ms;
-				if(ct > 2000)
-				{
-					ct = 0;
-					test_v++;
-					char _buf[32];
-					snprintf(_buf, sizeof(_buf), "v=%ld/%ld", test_v, test_v2);
-
-					// mqtt_app_publish_message("test_topic/123", _buf);
-				}
 			}
 			pdo_switch_en_global(false);
 

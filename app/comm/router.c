@@ -2,6 +2,7 @@
 #include "309/CO_gateway_ascii.h"
 #include "CANopen.h"
 #include "OD.h"
+#include "co_cache.h"
 #include "eth_con/console_udp.h"
 #include "mqtt_app.h"
 #include "platform.h"
@@ -196,6 +197,8 @@ void router_add_pdo(const can_msg_t *msg, uint8_t rpdo_n)
 		   router.route_cfg[i].can_id == (msg->id.std & 0x7F))
 		{
 			uint8_t l = dataTypes[router.route_cfg[i].type].length;
+			if(msg->DLC < router.route_cfg[i].offset + l) continue;
+
 			memcpy(router.routes[i].data, &msg->data[router.route_cfg[i].offset], l);
 
 			if(router.route_cfg[i].publish_interval_ms < 0) // on change
@@ -212,6 +215,7 @@ void router_add_pdo(const can_msg_t *msg, uint8_t rpdo_n)
 
 void router_init(void)
 {
+	router.entries_cnt = 0;
 	for(uint32_t i = 0; i < MAX_ROUTES; i++)
 	{
 		if(router.route_cfg[i].can_id > 0) router.entries_cnt++;
@@ -226,35 +230,20 @@ void router_poll(uint32_t diff_ms)
 
 		if(router.routes[i].topic[0] == 0) // construct topic
 		{
-			if(router.route_cfg[i].can_id == g_cfg_pending_can_node_id)
+			if(router.route_cfg[i].can_id == g_cfg_pending_can_node_id) // self
 			{
 				snprintf(router.routes[i].topic, sizeof(router.routes[i].topic), "%d/%s%d/%s/%s",
 						 g_cfg_ip_address[3] % 10, "gw", router.route_cfg[i].can_id, router.route_cfg[i].producer,
 						 dataTypes[router.route_cfg[i].type].syntax);
 			}
-			else
+			else // canopen nodes
 			{
-				bool exit = false;
-				for(uint32_t nd = 0; nd < CO->HBcons->numberOfMonitoredNodes; nd++)
+				const uint8_t *p_name = co_cache_get(router.route_cfg[i].can_id);
+				if(*p_name)
 				{
-					if(CO->HBcons->monitoredNodes[nd].HBstate != CO_HBconsumer_UNKNOWN)
-					{
-						if(router.route_cfg[i].can_id == CO->HBcons->monitoredNodes[nd].nodeId)
-						{
-							uint8_t prod_id[16] = {0};
-							size_t rd = sizeof(prod_id);
-							CO_SDO_abortCode_t sts = read_SDO(CO->SDOclient, router.route_cfg[i].can_id, 0x1F58, 0, prod_id, sizeof(prod_id), &rd, 800);
-							if(sts == 0)
-							{
-								snprintf(router.routes[i].topic, sizeof(router.routes[i].topic), "%d/%s%d/%s/%s",
-										 g_cfg_ip_address[3] % 10, prod_id, router.route_cfg[i].can_id, router.route_cfg[i].producer,
-										 dataTypes[router.route_cfg[i].type].syntax);
-							}
-							exit = true;
-							break;
-						}
-					}
-					if(exit) break;
+					snprintf(router.routes[i].topic, sizeof(router.routes[i].topic), "%d/%s%d/%s/%s",
+							 g_cfg_ip_address[3] % 10, p_name, router.route_cfg[i].can_id, router.route_cfg[i].producer,
+							 dataTypes[router.route_cfg[i].type].syntax);
 				}
 			}
 		}

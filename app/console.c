@@ -38,6 +38,8 @@ extern uint32_t g_cfg_poe_sw_chnl_bits;
 
 extern CO_t *CO;
 
+static void mqtt_sts_cb(const char *arg, int l, int *ret);
+
 uint32_t can_rx_msg = 0, can_tx_msg = 0;
 
 #undef BYTE_ORDER
@@ -69,6 +71,8 @@ static void fw_cb(const char *arg, int l, int *ret)
 	_PRINTF("IP    : %d.%d.%d.%d\n", LwIP_cfg_ip()[0], LwIP_cfg_ip()[1], LwIP_cfg_ip()[2], LwIP_cfg_ip()[3]);
 	_PRINTF("MAC   : x%x:x%x:x%x:x%x:x%x:x%x\n", ethernetif_cfg_mac()[0], ethernetif_cfg_mac()[1], ethernetif_cfg_mac()[2], ethernetif_cfg_mac()[3], ethernetif_cfg_mac()[4], ethernetif_cfg_mac()[5]);
 	_PRINTF("Sys freq: %.2f Hz\n", sys_freq_1s);
+	_PRINTF("lwip_assert_counter %ld\n", lwip_assert_counter);
+	mqtt_sts_cb(arg, l, ret);
 }
 
 static void can_cb(const char *arg, int l, int *ret)
@@ -458,7 +462,7 @@ static void mains_rst_cb(const char *arg, int l, int *ret)
 static void mqtt_sts_cb(const char *arg, int l, int *ret)
 {
 	_PRINTF("sts: %d | conn: %d | cnt: %d\n", mqtt_dbg.status, mqtt_dbg.conn_code, mqtt_dbg.conn_cb_cnt);
-	_PRINTF("TX Q OVF: %ld | Err publ: %ld\n", mqtt_dbg.tx_q_ovf, mqtt_dbg.err_publ);
+	_PRINTF("TX Q OVF: %ld | Err publ: %ld | is_sending %d\n", mqtt_dbg.tx_q_ovf, mqtt_dbg.err_publ, mqtt_is_sending());
 }
 
 static void route_cb(const char *arg, int l, int *ret)
