@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define POE_SW_NUM_CH 8
+
 void poe_switcher_init(void);
 void poe_switcher_poll(uint32_t diff_ms);
 

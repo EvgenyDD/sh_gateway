@@ -2,10 +2,11 @@
 #include "CO_driver_app.h"
 #include "OD.h"
 #include "adc.h"
-#include "aht21.h"
 #include "app.h"
 #include "can_driver.h"
 #include "config_system.h"
+#include "dev/aht21.h"
+#include "dev/ds18b20.h"
 #include "emeter.h"
 #include "eth/netconf.h"
 #include "eth_con/console_udp.h"
@@ -31,7 +32,7 @@
 
 extern uint32_t pdo_rx_cnt;
 extern uint32_t lwip_assert_counter;
-extern bool g_cfg_i2c_remap;
+extern bool g_cfg_i2c_remap, g_can2_use;
 
 extern uint32_t g_cfg_mains_sns_chnl_bits;
 extern uint32_t g_cfg_poe_sw_chnl_bits;
@@ -79,14 +80,14 @@ static void can_cb(const char *arg, int l, int *ret)
 {
 	_PRINTF("RST COMM %d | APP %d\n", diag.can.cnt_rst_comm, diag.can.cnt_rst_app);
 	_PRINTF("NMT state: %d [%s]\n", CO_NMT_getInternalState(CO->NMT), nmt_state2str(CO_NMT_getInternalState(CO->NMT)));
-	_PRINTF("Err reg: x%x | Err status: x%x | BO %d (CNT %ld) | REC %d | TEC %d | RX OVR %ld\n",
+	_PRINTF("Err reg: x%x | Err status: x%x | BO %d/%d (CNT %ld/%ld) | REC %d/%d | TEC %d/%d | RX OVR %ld/%ld\n",
 			*CO->em->errorRegister,
 			CO->CANmodule->CANerrorStatus,
-			CO->CANmodule->diag.is_bus_off,
-			CO->CANmodule->diag.bus_off_err_cnt,
-			CO->CANmodule->diag.rx_err_cnt,
-			CO->CANmodule->diag.tx_err_cnt,
-			CO->CANmodule->diag.rx_overrun_cnt);
+			CO->CANmodule->diag[0].is_bus_off, CO->CANmodule->diag[1].is_bus_off,
+			CO->CANmodule->diag[0].bus_off_err_cnt, CO->CANmodule->diag[1].bus_off_err_cnt,
+			CO->CANmodule->diag[0].rx_err_cnt, CO->CANmodule->diag[1].rx_err_cnt,
+			CO->CANmodule->diag[0].tx_err_cnt, CO->CANmodule->diag[1].tx_err_cnt,
+			CO->CANmodule->diag[0].rx_overrun_cnt, CO->CANmodule->diag[1].rx_overrun_cnt);
 	_PRINTF("x1005 x%lx | x1006 x%lx\n", OD_PERSIST_COMM.x1005_COB_ID_SYNCMessage, OD_PERSIST_COMM.x1006_communicationCyclePeriod);
 	_PRINTF("PDO (EN %d) RX %ld rx %ld tx %ld\n\t", pdo_switch_state(), pdo_rx_cnt, can_rx_msg, can_tx_msg);
 	can_hb_cb(arg, l, ret);
@@ -96,7 +97,7 @@ static void info_cb(const char *arg, int l, int *ret)
 {
 	_PRINTF("\taht21 %d\n", diag.aht21_init_sts);
 	_PRINTF("\tfram %d\n", diag.fram_init_sts);
-	_PRINTF("\trtc %d\n", diag.rtc_init_sts);
+	_PRINTF("\trtc %d (reg x%lx)\n", diag.rtc_init_sts, RTC_ReadBackupRegister(RTC_BKP_DR4));
 	_PRINTF("\tcfg %d\n", diag.cfg_init_sts);
 	_PRINTF("\tconsole_udp %d\n", diag.console_udp_init_sts);
 	_PRINTF("\ttftpd %d\n", diag.tftpd_init_sts);
@@ -281,6 +282,7 @@ static void adc_cb(const char *arg, int l, int *ret)
 	_PRINTF("Is:    %.3f\n", adc_val.i_sns);
 	_PRINTF("IR:    %.0f\n", adc_val.ir);
 	_PRINTF("t MCU: %.0f\n", adc_val.t_mcu);
+	_PRINTF("V Bat RTC: %.4f\n", adc_val.vbat);
 	_PRINTF("I POE: %.3f %.3f %.3f\n", adc_val.poe_sns[0], adc_val.poe_sns[1], adc_val.poe_sns[2]);
 }
 
@@ -354,12 +356,16 @@ static void i2c_remap_cb(const char *arg, int l, int *ret)
 {
 	unsigned int v;
 	int n = sscanf(arg, "%u", &v);
-	if(n == 1)
-	{
-		g_cfg_i2c_remap = v;
-		return;
-	}
+	if(n == 1) g_cfg_i2c_remap = v;
 	_PRINTF("I2C Remap: %d\n", g_cfg_i2c_remap);
+}
+
+static void can2_en_cb(const char *arg, int l, int *ret)
+{
+	unsigned int v;
+	int n = sscanf(arg, "%u", &v);
+	if(n == 1) g_can2_use = v;
+	_PRINTF("CAN2 en: %d\n", g_can2_use);
 }
 
 static void fram_cb(const char *arg, int l, int *ret)
@@ -426,23 +432,26 @@ static void cfg_poe_sw_cb(const char *arg, int l, int *ret)
 static void poe_sw_cb(const char *arg, int l, int *ret)
 {
 	unsigned int ch = 0, en = 0;
-	int n = sscanf(arg, "%u %u", &ch, &en);
-	if(n != 2)
+	if(sscanf(arg, "%u %u", &ch, &en) == 2)
 	{
-		_PRINTF("POE #0: %d\n", poe_switcher_is_on(0));
-		return;
+		if(en)
+		{
+			_PRINTF("POE #%d ON\n", ch);
+			poe_switcher_on(ch);
+		}
+		else
+		{
+			_PRINTF("POE #%d OFF\n", ch);
+			poe_switcher_off(ch);
+		}
 	}
-
-	if(en)
-	{
-		_PRINTF("POE ON\n");
-		poe_switcher_on(ch);
-	}
-	else
-	{
-		_PRINTF("POE OFF\n");
-		poe_switcher_off(ch);
-	}
+	_PRINTF("POE #");
+	for(uint32_t i = 0; i < POE_SW_NUM_CH; i++)
+		_PRINTF("%ld ", i);
+	_PRINTF("\n     ");
+	for(uint32_t i = 0; i < POE_SW_NUM_CH; i++)
+		_PRINTF("%d ", poe_switcher_is_on(i));
+	_PRINTF("\n");
 }
 
 static void mains_get_cb(const char *arg, int l, int *ret)
@@ -489,6 +498,7 @@ static void route_cb(const char *arg, int l, int *ret)
 const console_cmd_t console_cmd[] = {
 	{"fw", fw_cb},
 	{"info", info_cb},
+	{"can2en", can2_en_cb},
 	{"can", can_cb},
 	{"reset", reset_cb},
 	{"read", read_cb},

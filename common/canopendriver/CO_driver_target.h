@@ -1,18 +1,10 @@
 #ifndef CO_DRIVER_TARGET_H_
 #define CO_DRIVER_TARGET_H_
 
+#include "stm32f4xx.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-#ifdef __cplusplus
-extern "C"
-{
-#endif
-
-#include "stm32f4xx.h"
-
-extern uint32_t prev_primask;
 
 /* Basic definitions. If big endian, CO_SWAP_xx macros must swap bytes. */
 #define CO_LITTLE_ENDIAN
@@ -55,7 +47,7 @@ typedef struct
 /* CAN module object */
 typedef struct
 {
-	void *CANptr;
+	void *can_ptr;
 	CO_CANrx_t *rxArray;
 	uint16_t rxSize;
 	CO_CANtx_t *txArray;
@@ -76,7 +68,9 @@ typedef struct
 		uint8_t tx_err_cnt;
 		uint32_t bus_off_err_cnt;
 		uint32_t rx_overrun_cnt;
-	} diag;
+	} diag[2];
+
+	bool use_can2;
 } CO_CANmodule_t;
 
 /* Data storage object for one entry */
@@ -90,16 +84,12 @@ typedef struct
 	void *addrNV;
 } CO_storage_entry_t;
 
-#define __LOCK_IRQ()                    \
-	{                                   \
-		prev_primask = __get_PRIMASK(); \
-		__disable_irq();                \
-	}
+#define __LOCK_IRQ()                \
+	prev_primask = __get_PRIMASK(); \
+	__disable_irq();
 
-#define __UNLOCK_IRQ()               \
-	{                                \
-		__set_PRIMASK(prev_primask); \
-	}
+#define __UNLOCK_IRQ() \
+	__set_PRIMASK(prev_primask);
 
 /* (un)lock critical section in CO_CANsend() */
 #define CO_LOCK_CAN_SEND(CAN_MODULE) __LOCK_IRQ()
@@ -129,10 +119,7 @@ typedef struct
 
 int co_drv_send_ex(void *dev, uint32_t ident, uint8_t *data, uint32_t dlc);
 
-void CO_CANinterrupt(CO_CANmodule_t *CANmodule);
-
-#ifdef __cplusplus
-}
-#endif /* __cplusplus */
+void can_rx_process(CO_CANmodule_t *CANmodule);
+void can_tx_process(CO_CANmodule_t *CANmodule);
 
 #endif // CO_DRIVER_TARGET_H_

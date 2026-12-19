@@ -892,22 +892,23 @@ bool_t CO_isLSSslaveEnabled(CO_t *co) {
 }
 
 /******************************************************************************/
-CO_ReturnError_t CO_CANinit(CO_t *co, void *CANptr, uint16_t bitRate) {
+CO_ReturnError_t CO_CANinit(CO_t *co, void *can_ptr, uint16_t bitRate, bool use_can2) {
     CO_ReturnError_t err;
 
     if (co == NULL) return CO_ERROR_ILLEGAL_ARGUMENT;
 
     co->CANmodule->CANnormal = false;
-    CO_CANsetConfigurationMode(CANptr);
+    CO_CANsetConfigurationMode(can_ptr);
 
     /* CANmodule */
     err = CO_CANmodule_init(co->CANmodule,
-                            CANptr,
+                            can_ptr,
                             co->CANrx,
                             CO_GET_CO(CNT_ALL_RX_MSGS),
                             co->CANtx,
                             CO_GET_CO(CNT_ALL_TX_MSGS),
-                            bitRate);
+                            bitRate,
+                            use_can2);
 
     return err;
 }

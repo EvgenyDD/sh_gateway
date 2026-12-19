@@ -17,17 +17,41 @@
 #define FLASH_FINISH (FLASH_BASE + FLASH_LEN)
 #define FLASH_SIZE FLASH_LEN
 
-#define PIN_SET(x) x##_GPIO_Port->BSRR = x##_Pin
-#define PIN_CLR(x) x##_GPIO_Port->BSRR = ((uint32_t)(x##_Pin)) << 16
-#define PIN_WR(x, v) x##_GPIO_Port->BSRR = ((uint32_t)(x##_Pin)) << ((!(v)) * 16)
-#define PIN_GET(x) !!(x##_GPIO_Port->IDR & x##_Pin)
-#define PIN_GET_ODR(x) !!(x##_GPIO_Port->ODR & x##_Pin)
+#define PIN_SET(x) ((x##_GPIO_Port)->BSRRL = (uint16_t)(x##_Pin))
+#define PIN_CLR(x) ((x##_GPIO_Port)->BSRRH = (uint16_t)(x##_Pin))
+#define PIN_WR(x, v)                                      \
+	do                                                    \
+	{                                                     \
+		if(v)                                             \
+		{                                                 \
+			(x##_GPIO_Port)->BSRRL = (uint16_t)(x##_Pin); \
+		}                                                 \
+		else                                              \
+		{                                                 \
+			(x##_GPIO_Port)->BSRRH = (uint16_t)(x##_Pin); \
+		}                                                 \
+	} while(0)
+#define PIN_TOG(x) ((x##_GPIO_Port)->ODR ^= (uint16_t)(x##_Pin))
+#define PIN_GET(x) (!!((x##_GPIO_Port)->IDR & (uint16_t)(x##_Pin)))
+#define PIN_GET_ODR(x) (!!((x##_GPIO_Port)->ODR & (uint16_t)(x##_Pin)))
 
-#define PIN_SET_(x, y) x->BSRR = (uint32_t)(y)
-#define PIN_CLR_(x, y) x->BSRR = ((uint32_t)(y)) << 16
-#define PIN_WR_(x, y, v) x->BSRR = ((uint32_t)(y)) << ((!(v)) * 16)
-#define PIN_GET_(x) !!(x->IDR & (y))
-#define PIN_GET_ODR_(x) !!(x->ODR & (y))
+#define PIN_SET_(x, y) ((x)->BSRRL = (uint16_t)(y))
+#define PIN_CLR_(x, y) ((x)->BSRRH = (uint16_t)(y))
+#define PIN_WR_(x, y, v)                \
+	do                                  \
+	{                                   \
+		if(v)                           \
+		{                               \
+			(x)->BSRRL = (uint16_t)(y); \
+		}                               \
+		else                            \
+		{                               \
+			(x)->BSRRH = (uint16_t)(y); \
+		}                               \
+	} while(0)
+#define PIN_TOG_(x, y) ((x)->ODR ^= (uint16_t)(y))
+#define PIN_GET_(x, y) (!!((x)->IDR & (uint16_t)(y)))
+#define PIN_GET_ODR_(x, y) (!!((x)->ODR & (uint16_t)(y)))
 
 #define UNIQUE_ID 0x1FFF7A10
 

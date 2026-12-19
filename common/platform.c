@@ -112,6 +112,7 @@ void platform_deinit(void)
 		NVIC->ICPR[i] = 0xFFFFFFFFlu;
 		NVIC->ICER[i] = 0xFFFFFFFFlu;
 	}
+	ADC_VBATCmd(DISABLE);
 	__enable_irq();
 }
 

@@ -752,6 +752,7 @@ void CO_error(CO_EM_t *em, bool_t setError, const uint8_t errorBit,
 #endif
 
     /* safely write data, and increment pointers */
+    volatile uint32_t prev_primask;
     CO_LOCK_EMCY(em->CANdevTx);
     if (setError) *errorStatusBits |= bitmask;
     else          *errorStatusBits &= ~bitmask;
