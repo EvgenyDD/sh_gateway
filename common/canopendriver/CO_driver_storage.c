@@ -4,7 +4,7 @@
 
 #include "CO_driver_storage.h"
 
-#if(CO_CONFIG_STORAGE) & CO_CONFIG_STORAGE_ENABLE
+#if (CO_CONFIG_STORAGE) & CO_CONFIG_STORAGE_ENABLE
 
 #define PARAM_STORE_PASSWORD 0x73617665	  // s a v e
 #define PARAM_RESTORE_PASSWORD 0x6C6F6164 // l o a d
@@ -20,11 +20,12 @@ static int cfg_read(void)
 
 static ODR_t drv_store(OD_stream_t *stream, const void *buf, OD_size_t count, OD_size_t *countWritten)
 {
-	if(stream == NULL || stream->subIndex == 0 || buf == NULL || count != 4 || countWritten == NULL) return ODR_DEV_INCOMPAT;
+	if(stream == NULL || buf == NULL || count != 4 || countWritten == NULL) return ODR_DEV_INCOMPAT;
 	if(stream->subIndex == 0) return ODR_READONLY;
 
 	if(CO_getUint32(buf) != PARAM_STORE_PASSWORD) return ODR_NO_DATA;
 
+	volatile uint32_t prev_primask;
 	CO_LOCK_OD(CANmodule);
 	int err = config_write_storage();
 	CO_UNLOCK_OD(CANmodule);
@@ -34,7 +35,7 @@ static ODR_t drv_store(OD_stream_t *stream, const void *buf, OD_size_t count, OD
 
 static ODR_t drv_restore(OD_stream_t *stream, const void *buf, OD_size_t count, OD_size_t *countWritten)
 {
-	if(stream == NULL || stream->subIndex == 0 || buf == NULL || count != 4 || countWritten == NULL) return ODR_DEV_INCOMPAT;
+	if(stream == NULL || buf == NULL || count != 4 || countWritten == NULL) return ODR_DEV_INCOMPAT;
 	if(stream->subIndex == 0) return ODR_READONLY;
 
 	if(CO_getUint32(buf) != PARAM_RESTORE_PASSWORD) return ODR_NO_DATA;

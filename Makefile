@@ -80,6 +80,7 @@ INCDIR += common/STM32F4xx_StdPeriph_Driver/inc
 
 SOURCES += common/CMSIS/startup_stm32f407xx.s
 SOURCES += $(wildcard app/*.c)
+SOURCES += $(wildcard app/dev/*.c)
 SOURCES += $(wildcard app/comm/*.c)
 SOURCES += $(wildcard app/tasks/*.c)
 SOURCES += $(wildcard common/*.c)

@@ -624,6 +624,7 @@ CO_SDO_return_t CO_SDOclientDownload(CO_SDOclient_t *SDO_C,
                 bool_t lock = OD_mappable(&SDO_C->OD_IO.stream);
 
                 /* write data to Object Dictionary */
+               volatile uint32_t prev_primask;
                 if (lock) { CO_LOCK_OD(SDO_C->CANdevTx); }
                 ODR_t odRet = SDO_C->OD_IO.write(&SDO_C->OD_IO.stream, buf,
                                                  (OD_size_t)count, &countWritten);
@@ -1217,6 +1218,7 @@ CO_SDO_return_t CO_SDOclientUpload(CO_SDOclient_t *SDO_C,
             bool_t lock = OD_mappable(&SDO_C->OD_IO.stream);
 
             /* load data from OD variable into the buffer */
+           volatile uint32_t prev_primask;
             if (lock) { CO_LOCK_OD(SDO_C->CANdevTx); }
             ODR_t odRet = SDO_C->OD_IO.read(&SDO_C->OD_IO.stream,
                                             buf, countBuf, &countRd);

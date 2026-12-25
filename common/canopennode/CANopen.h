@@ -457,12 +457,13 @@ bool_t CO_isLSSslaveEnabled(CO_t *co);
  * Function must be called in the communication reset section.
  *
  * @param co CANopen object.
- * @param CANptr Pointer to the user-defined CAN base structure, passed to
+ * @param can_ptr Pointer to the user-defined CAN base structure, passed to
  *               CO_CANmodule_init().
  * @param bitRate CAN bit rate.
+ * @param use_can2 CAN2 in the bridge mode with CAN1.
  * @return CO_ERROR_NO in case of success.
  */
-CO_ReturnError_t CO_CANinit(CO_t *co, void *CANptr, uint16_t bitRate);
+CO_ReturnError_t CO_CANinit(CO_t *co, void *can_ptr, uint16_t bitRate, bool use_can2);
 
 
 #if ((CO_CONFIG_LSS) & CO_CONFIG_LSS_SLAVE) || defined CO_DOXYGEN

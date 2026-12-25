@@ -553,6 +553,7 @@ static bool_t validateAndWriteToOD(CO_SDOserver_t *SDO,
     OD_size_t countWritten = 0;
     bool_t lock = OD_mappable(&SDO->OD_IO.stream);
 
+   volatile uint32_t prev_primask;
     if (lock) { CO_LOCK_OD(SDO->CANdevTx); }
     ODR_t odRet = SDO->OD_IO.write(&SDO->OD_IO.stream, SDO->buf,
                                    SDO->bufOffsetWr, &countWritten);
@@ -615,6 +616,7 @@ static bool_t readFromOd(CO_SDOserver_t *SDO,
         uint8_t *bufShifted = SDO->buf + countRemain;
         bool_t lock = OD_mappable(&SDO->OD_IO.stream);
 
+       volatile uint32_t prev_primask;
         if (lock) { CO_LOCK_OD(SDO->CANdevTx); }
         ODR_t odRet = SDO->OD_IO.read(&SDO->OD_IO.stream, bufShifted,
                                       countRdRequest, &countRd);
@@ -852,6 +854,7 @@ CO_SDO_return_t CO_SDOserver_process(CO_SDOserver_t *SDO,
                 OD_size_t countWritten = 0;
                 bool_t lock = OD_mappable(&SDO->OD_IO.stream);
 
+               volatile uint32_t prev_primask;
                 if (lock) { CO_LOCK_OD(SDO->CANdevTx); }
                 ODR_t odRet = SDO->OD_IO.write(&SDO->OD_IO.stream, buf,
                                                dataSizeToWrite, &countWritten);

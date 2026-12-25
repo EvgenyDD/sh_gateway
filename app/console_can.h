@@ -134,6 +134,65 @@ static void can_fw_cb(const char *arg, int l, int *ret)
 	}
 }
 
+static void read_and_print_sub(uint8_t id, uint16_t idx, uint8_t sub, uint8_t *out_first_byte, CO_SDO_abortCode_t *out_sts)
+{
+	_PRINTF("Read %d node x%x:%d ", id, idx, sub);
+	size_t rd = 256;
+	uint8_t data[256];
+	CO_SDO_abortCode_t sts = read_SDO(CO->SDOclient, id, idx, sub, data, sizeof(data), &rd, 3000);
+
+	if(out_sts) *out_sts = sts;
+	if(out_first_byte && rd > 0) *out_first_byte = data[0];
+
+	_PRINTF("| Status: x%x (%zu): ", sts, rd);
+	if(sts || rd == 0)
+	{
+		_PRINTF("\n");
+		return;
+	}
+
+	for(uint32_t i = 0; i < rd; i++)
+	{
+		_PRINTF("%02x ", data[i]);
+	}
+
+	if(rd == 1)
+	{
+		int8_t _i8;
+		uint8_t _u8;
+		memcpy(&_i8, data, 1);
+		memcpy(&_u8, data, 1);
+		_PRINTF("| (u8:%u, i8:%d)", _u8, _i8);
+	}
+	else if(rd == 2)
+	{
+		int16_t _i16;
+		uint16_t _u16;
+		memcpy(&_i16, data, 2);
+		memcpy(&_u16, data, 2);
+		_PRINTF("| (u16:%u, i16:%d)", _u16, _i16);
+	}
+	else if(rd == 4)
+	{
+		int32_t _i32;
+		uint32_t _u32;
+		float f;
+		memcpy(&_i32, data, 4);
+		memcpy(&_u32, data, 4);
+		memcpy(&f, data, 4);
+		_PRINTF("| (u32:%lu, i32:%ld", _u32, _i32);
+		if(isfinite(f))
+		{
+			_PRINTF(", float:%f)", f);
+		}
+		else
+		{
+			_PRINTF(")");
+		}
+	}
+	_PRINTF("\n");
+}
+
 static void sdo_rd_cb(const char *arg, int l, int *ret)
 {
 	unsigned int id = 0, idx = 0, subidx = 0;
@@ -144,86 +203,27 @@ static void sdo_rd_cb(const char *arg, int l, int *ret)
 		return;
 	}
 
-	uint8_t start_sub = 0;
-	uint8_t end_sub = 0;
-
-	if(n == 2)
+	if(n == 3)
 	{
-		size_t rd = 256;
-		uint8_t data[256];
-		CO_SDO_abortCode_t sts = read_SDO(CO->SDOclient, id, idx, 0, data, sizeof(data), &rd, 3000);
-
-		if(sts != 0 || rd == 0)
-		{
-			_PRINTF("Failed to read sub 0 count. Status: x%x\n", sts);
-			return;
-		}
-
-		uint32_t total_subindexes = data[0];
-
-		// _PRINTF("Object x%x: %u sub\n", idx, total_subindexes);
-		start_sub = 1;
-		end_sub = total_subindexes;
+		read_and_print_sub(id, idx, subidx, NULL, NULL);
 	}
 	else
 	{
-		start_sub = subidx;
-		end_sub = subidx;
-	}
+		uint8_t sub0_val = 0;
+		CO_SDO_abortCode_t sts = 0;
+		read_and_print_sub(id, idx, 0, &sub0_val, &sts);
 
-	for(uint8_t current_sub = start_sub; current_sub <= end_sub; current_sub++)
-	{
-		_PRINTF("Read %d node x%x:%d", id, idx, current_sub);
-
-		size_t rd = 256;
-		uint8_t data[256];
-		CO_SDO_abortCode_t sts = read_SDO(CO->SDOclient, id, idx, current_sub, data, sizeof(data), &rd, 3000);
-		_PRINTF(" | Status: x%x (%zu): ", sts, rd);
-		if(sts || rd == 0) _PRINTF("\n");
-
-		for(uint32_t i = 0; i < rd * (sts ? 0 : 1); i++)
+		if(sts == 0 && sub0_val > 0)
 		{
-			_PRINTF("%02x ", data[i]);
-		}
-		if(sts == 0)
-		{
-			if(rd == 1)
+			CO_SDO_abortCode_t sub1_sts = 0;
+			read_and_print_sub(id, idx, 1, NULL, &sub1_sts);
+			if(sub1_sts == 0)
 			{
-				int8_t _i8;
-				uint8_t _u8;
-				memcpy(&_i8, data, 1);
-				memcpy(&_u8, data, 1);
-				_PRINTF(" | (u8:%u, i8:%d)", _u8, _i8);
-			}
-			else if(rd == 2)
-			{
-				int16_t _i16;
-				uint16_t _u16;
-				memcpy(&_i16, data, 2);
-				memcpy(&_u16, data, 2);
-				_PRINTF(" | (u16:%u, i16:%d)", _u16, _i16);
-			}
-			else if(rd == 4)
-			{
-				int32_t _i32;
-				uint32_t _u32;
-				float f;
-				memcpy(&_i32, data, 4);
-				memcpy(&_u32, data, 4);
-				memcpy(&f, data, 4);
-
-				_PRINTF(" | (u32:%lu, i32:%ld", _u32, _i32);
-
-				if(isfinite(f))
+				for(uint8_t current_sub = 2; current_sub <= sub0_val; current_sub++)
 				{
-					_PRINTF(", float:%f)", f);
-				}
-				else
-				{
-					_PRINTF(")");
+					read_and_print_sub(id, idx, current_sub, NULL, NULL);
 				}
 			}
-			_PRINTF("\n");
 		}
 	}
 }
@@ -461,7 +461,7 @@ static void can_baud_cb(const char *arg, int l, int *ret)
 		return;
 	}
 
-	if(can_drv_check_set_bitrate(CO->CANmodule->CANptr, (int32_t)(baud * 1000), false) != (int32_t)(baud * 1000))
+	if(can_drv_check_set_bitrate(CO->CANmodule->can_ptr, (int32_t)(baud * 1000), false) != (int32_t)(baud * 1000))
 	{
 		_PRINTF("Error! Baud %d not supported\n", baud * 1000);
 		return;
