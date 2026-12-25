@@ -59,7 +59,7 @@ void reset_test_env(void)
 
 void test_basic_write_read(void)
 {
-	printf("[TEST 1] Запись и последовательное чтение...\n");
+	printf("[TEST 1] writing and sequential reading...\n");
 	reset_test_env();
 	logger_init();
 
@@ -70,48 +70,47 @@ void test_basic_write_read(void)
 	assert(logger_get_entry_count() == 3);
 
 	uint32_t seq_id = 0;
-	assert(strstr(logger_get_entry(0, &seq_id), "Msg 1") != NULL);
-	assert(strstr(logger_get_entry(1, &seq_id), "Message number two") != NULL);
-	assert(strstr(logger_get_entry(2, &seq_id), "Three") != NULL);
+	uint64_t ts;
+	assert(strstr(logger_get_entry(0, &seq_id, &ts), "Msg 1") != NULL);
+	assert(strstr(logger_get_entry(1, &seq_id, &ts), "Message number two") != NULL);
+	assert(strstr(logger_get_entry(2, &seq_id, &ts), "Three") != NULL);
 	printf("OK\n");
 }
 
 void test_buffer_overflow(void)
 {
-	printf("[TEST 2] Тестирование многократного переполнения кольца...\n");
+	printf("[TEST 2] multiple overflows of a ring buffer...\n");
 	reset_test_env();
 	logger_init();
 
-	// Забиваем буфер сообщениями, чтобы он гарантированно обернулся вокруг FRAM_SIZE многократно
-	// Каждая запись занимает примерно 12 + len + 1 байт ~ 25-30 байт. Емкость ~ 130КБ / 30 = 4300 записей.
+	// fill the buffer with messages to ensure it wraps around the FRAM_SIZE multiple times
+	// ~ 12 + len + 1 bytes: roughly 25–30 bytes. Capacity is ~130 KB / 30 ~ 4300 entries
 	for(int i = 0; i < 10000; i++)
 	{
 		logger_log("Log entries item index: %d", i);
 	}
 
 	uint32_t count = logger_get_entry_count();
-	// Убеждаемся, что счетчик остановился на максимуме, а не ушел в бесконечность
 	assert(count > 0);
 	printf("..count: %d\n", count);
 
-	// Проверяем, что последние записи читаются корректно и хронология (голова/хвост) не сломалась
 	uint32_t seq_id = 0;
-	const char *last_entry = logger_get_entry(count - 1, &seq_id);
+	uint64_t ts;
+	const char *last_entry = logger_get_entry(count - 1, &seq_id, &ts);
 
 	assert(last_entry != NULL);
-	printf("OK (Валидных записей в кольце: %d)\n", count);
+	printf("OK (Valid entries in the ring: %d)\n", count);
 }
 
-// --- ТЕСТ КЕЙС 3: Восстановление после обрыва питания на разных этапах ---
 void test_power_fault_recovery(void)
 {
-	printf("[TEST 3] Тестирование устойчивости к обрыву питания...\n");
+	printf("[TEST 3] power-interruption testing...\n");
 	reset_test_env();
 	logger_init();
 
 	logger_log("Valid message before crash");
 
-	// Имитируем падение питания. Будем обрывать запись на каждом байте от 0 до 50
+	// simulate a power failure, interrupt write operation at each byte
 	for(uint32_t steps = 0; steps < 50; steps++)
 	{
 		inject_power_fault = true;
@@ -120,22 +119,20 @@ void test_power_fault_recovery(void)
 
 		logger_log("Crash test string with index %d", steps);
 
-		// Если сбой успешно триггернулся, проверяем восстановление структуры
+		// failure was successfully triggered: verify the recovery of the structure
 		if(fault_triggered)
 		{
 			inject_power_fault = false;
-			// Переинициализируем логгер, как будто устройство перезагрузилось
 			logger_init();
 
-			// Проверяем, что предыдущий лог не разрушил старые записи
 			assert(logger_get_entry_count() >= 1);
 			uint32_t seq_id = 0;
-			assert(strstr(logger_get_entry(0, &seq_id), "Valid message before crash") != NULL);
+			uint64_t ts;
+			assert(strstr(logger_get_entry(0, &seq_id, &ts), "Valid message before crash") != NULL);
 
-			// Частично записанный лог не должен стать валидным
 			if(logger_get_entry_count() > 1)
 			{
-				const char *crashed_log = logger_get_entry(1, &seq_id);
+				const char *crashed_log = logger_get_entry(1, &seq_id, &ts);
 				assert(strstr(crashed_log, "Crash test string") == NULL);
 			}
 		}
@@ -143,60 +140,45 @@ void test_power_fault_recovery(void)
 	printf("OK\n");
 }
 
-// --- ТЕСТ КЕЙС 4: Искусственное повреждение памяти (Bad Blocks / Noise) ---
 void test_data_corruption(void)
 {
-	printf("[TEST 4] Тестирование порчи данных во FRAM...\n");
+	printf("[TEST 4] data corruption in FRAM...\n");
 	reset_test_env();
 	logger_init();
 
 	logger_log("Target data 1");
 	logger_log("Target data 2");
 
-	// Физически портим память где-то посередине первой записи (сбросим маркер STX)
+	// corrupt the memory somewhere in the middle of the first record (clear the STX marker)
 	mock_fram[FRAM_LOG_OFFSET] = 0x00;
 
-	// Инициализируем систему заново
 	logger_init();
 
-	// Запись с поврежденным маркером должна отсеяться парсером при инициализации
-	// Но система должна выжить и позволить писать дальше
 	logger_log("Target data 3");
 
 	assert(logger_get_entry_count() >= 1);
 	printf("OK\n");
 }
 
-// --- ТЕСТ КЕЙС 5: Выход за границы адресов (Граничные значения) ---
 void test_out_of_bounds(void)
 {
-	printf("[TEST 5] Проверка защиты от переполнения физического адреса FRAM...\n");
+	printf("[TEST 5] verification of FRAM physical address overflow protection...\n");
 	reset_test_env();
 	logger_init();
 
-	// Запишем сообщение максимальной длины прямо перед концом памяти
-	// Для этого искусственно сдвинем tail близко к финалу
-	// (В реальном коде это произойдет при естественном заполнении)
+	// write a message of maximum length right before the end of the memory: shift the tail close to the end
+	// real: this would happen as the buffer fills up naturally
 
-	// Эмулируем жесткую строку лога на границе
+	// emulate a log entry positioned at the boundary
 	char long_string[64];
 	memset(long_string, 'A', 60);
 	long_string[60] = '\0';
 
-	// Забиваем буфер до упора
 	while(!fault_triggered)
 	{
 		uint32_t old_count = logger_get_entry_count();
 		logger_log("%s", long_string);
-		// Если логгер пытается записать за пределы FRAM_SIZE, fram_write вернет ошибку,
-		// но внутренний менеджер адресов логгера (tail_addr + total_size > MEM_END) должен предотвратить это,
-		// сделав перенос адреса в MEM_START.
-
-		// Защитная проверка: если алгоритм логгера корректен, он никогда не выйдет за границы массива
-		if(logger_get_entry_count() == old_count && old_count > 0)
-		{
-			break; // сработал штатный перенос
-		}
+		if(logger_get_entry_count() == old_count && old_count > 0) break;
 	}
 
 	printf("OK\n");
@@ -204,78 +186,64 @@ void test_out_of_bounds(void)
 
 void test_seq_id_time_reset(void)
 {
-	printf("[TEST 6] Тестирование seq_id и сброса systime в 0...\n");
+	printf("[TEST 6] seq_id and resetting systime...\n");
 	reset_test_env();
 	logger_init();
 
 	uint32_t out_seq = 0;
 
-	// 1. Штатная запись логов с растущим временем
-	mock_time = 5000000; // Реальное время (эпоха)
+	mock_time = 5000000;
 	logger_log("First log before time reset");
 	logger_log("Second log before time reset");
 
-	// 2. Имитируем сброс часов реального времени (RTC) в ноль
 	mock_time = 0;
 	logger_log("Third log AFTER time reset");
 	logger_log("Fourth log AFTER time reset");
 
-	// Имитируем перезагрузку устройства
-	logger_init();
+	logger_init(); // sys restart
 
-	// Буфер должен содержать 4 записи
 	uint32_t count = logger_get_entry_count();
 	assert(count == 4);
 
-	// 3. Проверяем монотонный рост seq_id, несмотря на то, что время упало в ноль
 	uint32_t prev_seq = 0;
+	uint64_t ts;
 	for(uint32_t i = 0; i < count; i++)
 	{
-		const char *entry = logger_get_entry(i, &out_seq);
+		const char *entry = logger_get_entry(i, &out_seq, &ts);
 		assert(entry != NULL);
 
-		// При первой итерации просто сохраняем id
-		if(i > 0)
-		{
-			// Каждый следующий seq_id должен быть строго больше предыдущего на 1
-			assert(out_seq == prev_seq + 1);
-		}
+		if(i > 0) assert(out_seq == prev_seq + 1);
 		prev_seq = out_seq;
 	}
 
-	// 4. Проверяем, что хронология записей не нарушена (чтение от старых к свежим)
-	assert(strstr(logger_get_entry(0, NULL), "First log") != NULL);
-	assert(strstr(logger_get_entry(1, NULL), "Second log") != NULL);
-	assert(strstr(logger_get_entry(2, NULL), "Third log") != NULL);
-	assert(strstr(logger_get_entry(3, NULL), "Fourth log") != NULL);
+	assert(strstr(logger_get_entry(0, NULL, &ts), "First log") != NULL);
+	assert(strstr(logger_get_entry(1, NULL, &ts), "Second log") != NULL);
+	assert(strstr(logger_get_entry(2, NULL, &ts), "Third log") != NULL);
+	assert(strstr(logger_get_entry(3, NULL, &ts), "Fourth log") != NULL);
 
-	printf("OK (seq_id успешно проверен, сброс времени не влияет на буфер)\n");
+	printf("OK (seq_id successfully verified; resetting the time does not affect the buffer)\n");
 }
 
 #define TEST_RAND_ITERATIONS 2000
 
-// Динамическое зеркало теста, вмещающее всю историю отправки для верификации
 typedef struct
 {
 	uint32_t seq_id;
 	char text[LOG_MAX];
 } dynamic_mirror_t;
 
-// --- ТЕСТ КЕЙС 7: Циклическая запись случайных данных и верификация контента ---
 void test_random_data_cycle(void)
 {
-	printf("[TEST 7] Циклическая запись случайных данных и верификация...\n");
+	printf("[TEST 7] cyclic writing of random & verification...\n");
 	reset_test_env();
 	logger_init();
 
-	// Выделяем память под всю историю теста на ПК
 	dynamic_mirror_t *mirror = malloc(sizeof(dynamic_mirror_t) * TEST_RAND_ITERATIONS);
 	assert(mirror != NULL);
 
-	srand(1337); // Фиксированный сид для воспроизводимости
+	srand(1337);
 	uint32_t expected_seq = 1;
 
-	// 1. Генерируем и пишем случайные логи
 	for(int i = 0; i < TEST_RAND_ITERATIONS; i++)
 	{
 		char rand_msg[LOG_MAX] = {0};
@@ -285,10 +253,8 @@ void test_random_data_cycle(void)
 			rand_msg[j] = 'a' + (rand() % 26);
 		}
 
-		// Запись в логгер устройства
 		logger_log("%s", rand_msg);
 
-		// Запись в зеркало теста на ПК
 		mirror[i].seq_id = expected_seq;
 		strncpy(mirror[i].text, rand_msg, LOG_MAX - 1);
 		mirror[i].text[LOG_MAX - 1] = '\0';
@@ -296,15 +262,13 @@ void test_random_data_cycle(void)
 		expected_seq = (expected_seq + 1) & 0x00FFFFFF;
 	}
 
-	// 2. Получаем реальное количество записей, которое удержал логгер во FRAM
 	uint32_t logger_count = logger_get_entry_count();
 	assert(logger_count > 0);
 
-	// 3. Считываем seq_id самой старой записи, которая сейчас жива во FRAM (индекс 0)
 	uint32_t oldest_fram_seq = 0;
-	logger_get_entry(0, &oldest_fram_seq);
+	uint64_t ts;
+	logger_get_entry(0, &oldest_fram_seq, &ts);
 
-	// 4. Находим эту запись в истории зеркала на ПК по её уникальному seq_id
 	int mirror_start_idx = -1;
 	for(int i = 0; i < TEST_RAND_ITERATIONS; i++)
 	{
@@ -315,51 +279,36 @@ void test_random_data_cycle(void)
 		}
 	}
 
-	// Запись обязана присутствовать в истории на ПК
 	assert(mirror_start_idx != -1);
 
-	// 5. Проверяем, что количество элементов во FRAM в точности равно количеству
-	// элементов, оставшихся в истории ПК от этой точки до самого конца теста
 	uint32_t expected_mirror_count = TEST_RAND_ITERATIONS - mirror_start_idx;
 
 	if(logger_count != expected_mirror_count)
 	{
-		printf("\nОшибка соответствия! Логгер удерживает: %d, Ожидалось на ПК: %d\n", logger_count, expected_mirror_count);
+		printf("\nerr! logger: %d, expected: %d\n", logger_count, expected_mirror_count);
 		free(mirror);
 		assert(false);
 	}
 
-	// 6. Побайтово сверяем контент каждой записи
 	for(uint32_t i = 0; i < logger_count; i++)
 	{
 		uint32_t fram_seq = 0;
-		const char *fram_entry = logger_get_entry(i, &fram_seq);
+		uint64_t ts;
+		const char *fram_entry = logger_get_entry(i, &fram_seq, &ts);
 		int current_mirror_idx = mirror_start_idx + i;
 
-		// Верифицируем ID сообщения поллинга
+		assert(fram_entry != NULL);
 		assert(fram_seq == mirror[current_mirror_idx].seq_id);
-
-		// Верифицируем текст (отрезая временную метку логгера)
-		const char *text_in_log = strchr(fram_entry, ' ');
-		if(text_in_log != NULL)
-		{
-			text_in_log++; // Шаг за пробел: "[timestamp] текст"
-			assert(strcmp(text_in_log, mirror[current_mirror_idx].text) == 0);
-		}
-		else
-		{
-			free(mirror);
-			assert(false && "Неверный формат строки лога во FRAM");
-		}
+		assert(strcmp(fram_entry, mirror[current_mirror_idx].text) == 0);
 	}
 
 	free(mirror);
 	printf("OK\n");
 }
 
-void test_1(void)
+void test_correct_content(void)
 {
-	printf("[TEST x] ***...\n");
+	printf("[TEST 8] correct log contents...\n");
 	reset_test_env();
 	logger_init();
 
@@ -373,12 +322,11 @@ void test_1(void)
 		uint32_t logger_count = logger_get_entry_count();
 		assert(logger_count <= i + 1);
 		uint32_t fram_seq = 0;
-		const char *fram_entry = logger_get_entry(logger_count - 1, &fram_seq);
-		// printf("sn %d | '%s'\n", fram_seq, fram_entry ? fram_entry : "n/a");
-		char test_str[128];
-		snprintf(test_str, sizeof(test_str), "[%ld] " TEST_TEXT, mock_time_set);
-		// printf("\t%s\n", test_str);
-		assert(strcmp(test_str, fram_entry) == 0);
+		uint64_t ts;
+		const char *fram_entry = logger_get_entry(logger_count - 1, &fram_seq, &ts);
+		assert(fram_entry != NULL);
+		assert(strcmp(TEST_TEXT, fram_entry) == 0);
+		assert(ts == mock_time_set);
 	}
 	printf("OK\n");
 }
@@ -392,7 +340,7 @@ int main(void)
 	test_out_of_bounds();
 	test_seq_id_time_reset();
 	test_random_data_cycle();
-	test_1();
+	test_correct_content();
 
 	printf("=== completed ===\n");
 	return 0;

@@ -391,12 +391,12 @@ __attribute__((noreturn)) void main(void)
 				CO_process_TPDO(CO, sync_was, diff_us, NULL);
 				lss_cb_poll(&lss_obj, diff_us);
 
-				bool first_run = false;
+				static bool first_run = false;
 				if(system_time != 0 && first_run == false)
 				{
 					first_run = true;
-					logger_log("GW restart");
 					time_init_from_rtc();
+					logger_log("GW restart");
 				}
 
 				system_time += diff_ms;
