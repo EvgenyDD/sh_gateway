@@ -1,7 +1,7 @@
 #include "rtc.h"
 #include "platform.h"
 
-#define BKUP_REG RTC_BKP_DR2
+#define BKUP_REG RTC_BKP_DR4
 
 int rtc_init(void)
 {
@@ -41,6 +41,7 @@ int rtc_init(void)
 		RTC_SetDate(RTC_Format_BIN, &RTC_DateStructure);
 
 		RTC_WriteBackupRegister(BKUP_REG, 0x55aa);
+		return 3;
 	}
 	return 0;
 }

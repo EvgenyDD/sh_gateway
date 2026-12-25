@@ -2,6 +2,8 @@
 #include "stm32f4xx.h"
 
 #define SAMPLE_ACC_COUNT 128
+#define VBAT_MEAS_PERIOD_MS 60000
+#define VBAT_SETTLE_TIME_MS 100
 
 #define VREFINT_CAL_ADDR 0x1FFF7A2A
 #define TS_CAL1_ADDR 0x1FFF7A2C
@@ -22,6 +24,14 @@ enum
 };
 
 adc_val_t adc_val = {0};
+
+static enum
+{
+	VBAT_STATE_IDLE = 0,
+	VBAT_STATE_MEASURE,
+	VBAT_STATE_SETTLE_TEMP
+} vbat_state = VBAT_STATE_MEASURE;
+static uint32_t vbat_timer = 0;
 
 static volatile uint16_t adc_buf[ADC_CH];
 static volatile uint32_t adc_buf_acc[ADC_CH][SAMPLE_ACC_COUNT] = {0};
@@ -82,11 +92,11 @@ void adc_init(void)
 	ADC_InitStructure.ADC_NbrOfConversion = ADC_CH;
 	ADC_Init(ADC1, &ADC_InitStructure);
 
-	ADC_RegularChannelConfig(ADC1, ADC_Channel_0, 1, ADC_SampleTime_480Cycles); // PA0
-	ADC_RegularChannelConfig(ADC1, ADC_Channel_3, 2, ADC_SampleTime_480Cycles); // PA3
-	ADC_RegularChannelConfig(ADC1, ADC_Channel_5, 3, ADC_SampleTime_480Cycles); // PA5
-	ADC_RegularChannelConfig(ADC1, ADC_Channel_6, 4, ADC_SampleTime_480Cycles); // PA6
-	ADC_RegularChannelConfig(ADC1, ADC_Channel_TempSensor, 5, ADC_SampleTime_480Cycles);
+	ADC_RegularChannelConfig(ADC1, ADC_Channel_0, 1, ADC_SampleTime_480Cycles);			 // PA0
+	ADC_RegularChannelConfig(ADC1, ADC_Channel_3, 2, ADC_SampleTime_480Cycles);			 // PA3
+	ADC_RegularChannelConfig(ADC1, ADC_Channel_5, 3, ADC_SampleTime_480Cycles);			 // PA5
+	ADC_RegularChannelConfig(ADC1, ADC_Channel_6, 4, ADC_SampleTime_480Cycles);			 // PA6
+	ADC_RegularChannelConfig(ADC1, ADC_Channel_TempSensor, 5, ADC_SampleTime_480Cycles); // Vbat & temp - one channel
 	ADC_RegularChannelConfig(ADC1, ADC_Channel_Vrefint, 6, ADC_SampleTime_480Cycles);
 
 	ADC_RegularChannelConfig(ADC1, ADC_Channel_4, 7, ADC_SampleTime_15Cycles); // PA4
@@ -101,6 +111,7 @@ void adc_init(void)
 	ADC_ContinuousModeCmd(ADC1, ENABLE);
 
 	ADC_TempSensorVrefintCmd(ENABLE);
+	ADC_VBATCmd(ENABLE);
 
 	ADC_SoftwareStartConv(ADC1);
 
@@ -110,7 +121,7 @@ void adc_init(void)
 	adcTSSlopeK = (110.0f - 30.0f) / (adcTSCAL2 - adcTSCAL1);
 }
 
-void adc_track(void)
+void adc_track(uint32_t diff_ms)
 {
 	volatile uint32_t buf_acc[ADC_CH] = {0};
 
@@ -129,8 +140,40 @@ void adc_track(void)
 	adc_val.vout = (float)buf_acc[ADC_CH_VOUT] / 4095.0f * 3.3f * (1.0f + 100.0f / 10.0f);
 	adc_val.i_sns = (2048.0f - (float)buf_acc[ADC_CH_I_SNS]) / (0.02f * 20.0f / 3.3f * 4095.0f); // 2mA quant
 	adc_val.ir = adc_buf[ADC_CH_IR];
-	adc_val.t_mcu = ((float)buf_acc[ADC_CH_T_MCU] * adcVREFINTCAL / (float)buf_acc[ADC_CH_VREFINT] - adcTSCAL1) * adcTSSlopeK + 30.0f;
 	adc_val.poe_sns[0] = (float)buf_acc[ADC_CH_POE_0] / (0.02f * 50.0f / 3.3f * 4095.0f); // 0.8ma quant
 	adc_val.poe_sns[1] = (float)buf_acc[ADC_CH_POE_1] / (0.02f * 50.0f / 3.3f * 4095.0f); // 0.8ma quant
 	adc_val.poe_sns[2] = (float)buf_acc[ADC_CH_POE_2] / (0.02f * 50.0f / 3.3f * 4095.0f); // 0.8ma quant
+
+	vbat_timer += diff_ms;
+	switch(vbat_state)
+	{
+	default:
+	case VBAT_STATE_IDLE:
+		adc_val.t_mcu = ((float)buf_acc[ADC_CH_T_MCU] * adcVREFINTCAL / (float)buf_acc[ADC_CH_VREFINT] - adcTSCAL1) * adcTSSlopeK + 30.0f;
+		if(vbat_timer >= VBAT_MEAS_PERIOD_MS)
+		{
+			vbat_timer = 0;
+			ADC_VBATCmd(ENABLE);
+			vbat_state = VBAT_STATE_MEASURE;
+		}
+		break;
+
+	case VBAT_STATE_MEASURE:
+		if(vbat_timer >= VBAT_SETTLE_TIME_MS)
+		{
+			vbat_timer = 0;
+			adc_val.vbat = (float)buf_acc[ADC_CH_T_MCU] / 4095.0f * 3.3f * 4.0f;
+			ADC_VBATCmd(DISABLE);
+			vbat_state = VBAT_STATE_SETTLE_TEMP;
+		}
+		break;
+
+	case VBAT_STATE_SETTLE_TEMP:
+		if(vbat_timer >= VBAT_SETTLE_TIME_MS)
+		{
+			vbat_timer = 0;
+			vbat_state = VBAT_STATE_IDLE;
+		}
+		break;
+	}
 }

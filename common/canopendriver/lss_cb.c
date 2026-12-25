@@ -9,16 +9,16 @@ extern bool g_stay_in_boot;
 
 static void set_br(void *obj /* LSS_cb_obj_t* */)
 {
-	can_drv_enter_init_mode(((LSS_cb_obj_t *)obj)->co->CANmodule->CANptr);
-	can_drv_check_set_bitrate(((LSS_cb_obj_t *)obj)->co->CANmodule->CANptr, (int32_t)(*((LSS_cb_obj_t *)obj)->co->LSSslave->pendingBitRate) * 1000, true);
-	can_drv_leave_init_mode(((LSS_cb_obj_t *)obj)->co->CANmodule->CANptr);
+	can_drv_enter_init_mode(((LSS_cb_obj_t *)obj)->co->CANmodule->can_ptr);
+	can_drv_check_set_bitrate(((LSS_cb_obj_t *)obj)->co->CANmodule->can_ptr, (int32_t)(*((LSS_cb_obj_t *)obj)->co->LSSslave->pendingBitRate) * 1000, true);
+	can_drv_leave_init_mode(((LSS_cb_obj_t *)obj)->co->CANmodule->can_ptr);
 }
 
 static bool_t lss_check_br(void *obj /* LSS_cb_obj_t* */, uint16_t bitRate)
 {
 	g_stay_in_boot = true;
 	if(bitRate == 0) return false;
-	return can_drv_check_set_bitrate(((LSS_cb_obj_t *)obj)->co->CANmodule->CANptr, (int32_t)(bitRate * 1000U), false) == (int32_t)(bitRate * 1000U);
+	return can_drv_check_set_bitrate(((LSS_cb_obj_t *)obj)->co->CANmodule->can_ptr, (int32_t)(bitRate * 1000U), false) == (int32_t)(bitRate * 1000U);
 }
 
 static void lss_activate_br(void *obj /* LSS_cb_obj_t* */, uint16_t switch_delay_ms)
@@ -39,6 +39,7 @@ static bool_t lss_store_cfg(void *obj /* LSS_cb_obj_t* */, uint8_t id, uint16_t 
 	// Note: id & bitRate are already in config table "g_device_config"
 	g_stay_in_boot = true;
 
+	volatile uint32_t prev_primask;
 	CO_LOCK_OD(CANmodule);
 	int err = config_write_storage();
 	CO_UNLOCK_OD(CANmodule);

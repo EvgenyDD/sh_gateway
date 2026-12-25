@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 #define CAN_FILT_NUM 28
+#define CAN2_FILT_OFFSET 14
 #define F_OSC_CAN 42000000
 
 typedef struct __attribute__((packed))
@@ -23,7 +24,7 @@ typedef struct __attribute__((packed))
 	uint16_t ts;
 } can_msg_t;
 
-void can_drv_init(CAN_TypeDef *dev);
+void can_drv_init(bool init_can2);
 void can_drv_leave_init_mode(CAN_TypeDef *dev);
 void can_drv_enter_init_mode(CAN_TypeDef *dev);
 void can_drv_start(CAN_TypeDef *dev);

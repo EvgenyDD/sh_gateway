@@ -323,7 +323,7 @@ typedef struct {
  * microcontrollers.
  */
 typedef struct {
-    void *CANptr;                      /**< From CO_CANmodule_init() */
+    void *can_ptr;                      /**< From CO_CANmodule_init() */
     CO_CANrx_t *rxArray;               /**< From CO_CANmodule_init() */
     uint16_t rxSize;                   /**< From CO_CANmodule_init() */
     CO_CANtx_t *txArray;               /**< From CO_CANmodule_init() */
@@ -579,9 +579,9 @@ typedef enum {
 /**
  * Request CAN configuration (stopped) mode and *wait* until it is set.
  *
- * @param CANptr Pointer to CAN device
+ * @param can_ptr Pointer to CAN device
  */
-void CO_CANsetConfigurationMode(void *CANptr);
+void CO_CANsetConfigurationMode(void *can_ptr);
 
 
 /**
@@ -599,7 +599,7 @@ void CO_CANsetNormalMode(CO_CANmodule_t *CANmodule);
  * be in Configuration Mode before.
  *
  * @param CANmodule This object will be initialized.
- * @param CANptr Pointer to CAN device.
+ * @param can_ptr Pointer to CAN device.
  * @param rxArray Array for handling received CAN messages
  * @param rxSize Size of the above array. Must be equal to number of receiving
  * CAN objects.
@@ -608,16 +608,18 @@ void CO_CANsetNormalMode(CO_CANmodule_t *CANmodule);
  * transmitting CAN objects.
  * @param CANbitRate Valid values are (in kbps): 10, 20, 50, 125, 250, 500, 800,
  * 1000. If value is illegal, bitrate defaults to 125.
+ * @param use_can2 CAN2 in the bridge mode with CAN1.
  *
  * Return #CO_ReturnError_t: CO_ERROR_NO or CO_ERROR_ILLEGAL_ARGUMENT.
  */
 CO_ReturnError_t CO_CANmodule_init(CO_CANmodule_t *CANmodule,
-                                   void *CANptr,
+                                   void *can_ptr,
                                    CO_CANrx_t rxArray[],
                                    uint16_t rxSize,
                                    CO_CANtx_t txArray[],
                                    uint16_t txSize,
-                                   uint16_t CANbitRate);
+                                   uint16_t CANbitRate,
+                                   bool use_can2);
 
 
 /**

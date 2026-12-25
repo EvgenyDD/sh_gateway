@@ -4,7 +4,6 @@
 #include "CO_driver_storage.h"
 #include "OD.h"
 #include "adc.h"
-#include "aht21.h"
 #include "can_driver.h"
 #include "comm/mqtt_app.h"
 #include "comm/pdo_router.h"
@@ -13,6 +12,9 @@
 #include "comm/sock_srv.h"
 #include "config_system.h"
 #include "crc.h"
+#include "dev/aht21.h"
+#include "dev/ds18b20.h"
+#include "dev/tm1637.h"
 #include "eth/netconf.h"
 #include "eth/tftp_server.h"
 #include "eth_con/console_udp.h"
@@ -47,7 +49,7 @@ bool log_test = false;
 	 CO_ERR_REG_GENERIC_ERR |                                      \
 	 CO_ERR_REG_COMMUNICATION)
 
-bool g_stay_in_boot = false;
+bool g_stay_in_boot = false, g_can2_use = false;
 
 diag_t diag = {0};
 
@@ -97,6 +99,9 @@ config_entry_t g_device_config[] = {
 	{"poe_sw", sizeof(g_cfg_poe_sw_chnl_bits), 0, &g_cfg_poe_sw_chnl_bits},
 	{"i2c_remap", sizeof(g_cfg_i2c_remap), 0, &g_cfg_i2c_remap},
 	{"mqtt_cfg", sizeof(router.route_cfg), 0, router.route_cfg},
+	{"can2", sizeof(g_can2_use), 0, &g_can2_use},
+	{"ds_addr", sizeof(OD_RAM.x8102_ds18b20_cfg), 0, OD_RAM.x8102_ds18b20_cfg},
+	{"ds_cnt", sizeof(OD_RAM.x8101_ds18b20_cmd.num_sensors), 0, &OD_RAM.x8101_ds18b20_cmd.num_sensors},
 };
 const uint32_t g_device_config_count = sizeof(g_device_config) / sizeof(g_device_config[0]);
 
@@ -148,7 +153,8 @@ void delay_ms_w_can_poll(volatile uint32_t delay_ms)
 	for(;;)
 	{
 		start += (uint32_t)prof_mark(&mark_prev);
-		CO_CANinterrupt(CO->CANmodule);
+		can_rx_process(CO->CANmodule);
+		can_tx_process(CO->CANmodule);
 		if(start >= time_limit) return;
 	}
 }
@@ -214,6 +220,17 @@ __attribute__((noreturn)) void main(void)
 	GPIO_InitStruct.GPIO_Pin = GPIO_Pin_0 | GPIO_Pin_1;
 	GPIO_Init(GPIOB, &GPIO_InitStruct);
 
+	GPIO_InitStruct.GPIO_Pin = GPIO_Pin_6; // PIR
+	GPIO_InitStruct.GPIO_Mode = GPIO_Mode_IN;
+	GPIO_InitStruct.GPIO_PuPd = GPIO_PuPd_DOWN;
+	GPIO_Init(GPIOD, &GPIO_InitStruct);
+
+	{
+		CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+		DWT->CYCCNT = 0;
+		DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+	}
+
 	diag.rtc_init_sts = rtc_init();
 
 	fw_header_check_all();
@@ -226,14 +243,14 @@ __attribute__((noreturn)) void main(void)
 	pc_init();
 	adc_init();
 	spi_common_init();
-	i2c_init();
-
-	diag.aht21_init_sts = aht21_init();
 
 	if((diag.fram_init_sts = fram_init()) == 0) fram_data_read();
 
 	diag.cfg_init_sts = config_validate();
 	if(diag.cfg_init_sts == CONFIG_STS_OK) config_read_storage();
+
+	i2c_init();
+	diag.aht21_init_sts = aht21_init();
 
 	poe_switcher_init();
 	mains_sense_init();
@@ -271,7 +288,7 @@ __attribute__((noreturn)) void main(void)
 
 	emeter_init(fram_data.emeter_cnt);
 
-	can_drv_init(CAN1);
+	can_drv_init(g_can2_use);
 
 	CO = CO_new(NULL, (uint32_t[]){0});
 	CO_driver_storage_init(OD_ENTRY_H1010_storeParameters, OD_ENTRY_H1011_restoreDefaultParameters);
@@ -294,20 +311,25 @@ __attribute__((noreturn)) void main(void)
 	load_switcher_on();
 	router_init();
 
+	tm1637_init();
+	ds18b20_init(9600);
+
+	tm1637_brightness(0);
+
 	for(;;)
 	{
 		lss_obj.lss_br_set_delay_counter = 0;
 		lss_obj.co = CO;
-		CO->CANmodule->CANptr = CAN1;
+		CO->CANmodule->can_ptr = CAN1;
 		reset = CO_RESET_NOT;
 
 		while(reset != CO_RESET_APP)
 		{
 			CO->CANmodule->CANnormal = false;
 
-			CO_CANsetConfigurationMode(CO->CANmodule->CANptr);
+			CO_CANsetConfigurationMode(CO->CANmodule->can_ptr);
 			CO_CANmodule_disable(CO->CANmodule);
-			if(CO_CANinit(CO, CO->CANmodule->CANptr, g_cfg_pending_can_baud) != CO_ERROR_NO) end_loop();
+			if(CO_CANinit(CO, CO->CANmodule->can_ptr, g_cfg_pending_can_baud, g_can2_use) != CO_ERROR_NO) end_loop();
 
 			CO_LSS_address_t lssAddress = {.identity = {.vendorID = OD_PERSIST_COMM.x1018_identity.serialNumber,
 														.productCode = OD_PERSIST_COMM.x1018_identity.UID0,
@@ -361,18 +383,20 @@ __attribute__((noreturn)) void main(void)
 
 				platform_watchdog_reset();
 
-				CO_CANinterrupt(CO->CANmodule);
+				can_rx_process(CO->CANmodule);
+				can_tx_process(CO->CANmodule);
+
 				reset = CO_process(CO, true, diff_us, NULL);
 				bool sync_was = CO_process_SYNC(CO, diff_us, NULL);
 				CO_process_TPDO(CO, sync_was, diff_us, NULL);
 				lss_cb_poll(&lss_obj, diff_us);
 
-				bool first_run = false;
+				static bool first_run = false;
 				if(system_time != 0 && first_run == false)
 				{
 					first_run = true;
-					logger_log("GW restart");
 					time_init_from_rtc();
+					logger_log("GW restart");
 				}
 
 				system_time += diff_ms;
@@ -402,8 +426,29 @@ __attribute__((noreturn)) void main(void)
 				if(ir_min > adc_val.ir) ir_min = adc_val.ir;
 				if(ir_max < adc_val.ir) ir_max = adc_val.ir;
 
-				adc_track();
+				{
+					static uint32_t pir_on_cnt = 0;
+					static bool pir_prev = 0;
+					if(PIN_GET_(GPIOD, GPIO_Pin_6))
+					{
+						pir_on_cnt = 60000;
+						if(!pir_prev) tm1637_brightness(7);
+					}
+					pir_prev = pir_on_cnt || PIN_GET_(GPIOD, GPIO_Pin_6);
+
+					if(pir_on_cnt)
+					{
+						static RTC_TimeTypeDef t;
+						if(diff_ms) mcu_rtc_get_time(&t);
+						tm1637_printf((sys_time_u32 % 1000) > 500, "%02d%02d", t.RTC_Hours, t.RTC_Minutes);
+						pir_on_cnt = pir_on_cnt > diff_ms ? pir_on_cnt - diff_ms : 0;
+						if(pir_on_cnt == 0) tm1637_brightness(0);
+					}
+				}
+
+				adc_track(diff_ms);
 				pc_poll(diff_ms);
+				ds18b20_poll(diff_ms);
 				if(emeter_poll(diff_ms))
 				{
 					can_msg_t m1 = {0}, m2 = {0};
@@ -498,9 +543,9 @@ __attribute__((noreturn)) void main(void)
 				OD_RAM.x6201_th_sensors.temp_aht = aht21.temp;
 				OD_RAM.x6201_th_sensors.hum_aht = aht21.hum;
 
-				OD_RAM.x6200_sys_pwr_sensors.u_in = adc_val.vin;
-				OD_RAM.x6200_sys_pwr_sensors.u_out = adc_val.vout;
-				OD_RAM.x6200_sys_pwr_sensors.i_load = adc_val.i_sns;
+				OD_RAM.x6200_sys_pwr_sensors.U_in = adc_val.vin;
+				OD_RAM.x6200_sys_pwr_sensors.U_out = adc_val.vout;
+				OD_RAM.x6200_sys_pwr_sensors.I_load = adc_val.i_sns;
 				OD_RAM.x6200_sys_pwr_sensors.ir = adc_val.ir;
 			}
 			pdo_switch_en_global(false);
@@ -510,7 +555,7 @@ __attribute__((noreturn)) void main(void)
 		diag.can.cnt_rst_app++;
 
 		// PLATFORM_RESET:
-		// 	CO_CANsetConfigurationMode(CO->CANmodule->CANptr);
+		// 	CO_CANsetConfigurationMode(CO->CANmodule->can_ptr);
 		// 	CO_delete(CO);
 
 		// 	platform_reset();
