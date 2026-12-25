@@ -82,7 +82,7 @@ static err_t tcp_echoserver_sent(void *arg, struct tcp_pcb *tpcb, u16_t len)
 static err_t tcp_echoserver_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
 {
 	struct tcp_echoserver_struct *es = (struct tcp_echoserver_struct *)arg;
-	if(p == NULL) /* if we receive an empty tcp frame from client => close connection */
+	if(p == NULL) // if we receive an empty tcp frame from client => close connection
 	{
 		es->state = ES_CLOSING;
 		if(es->p == NULL)
@@ -98,42 +98,22 @@ static err_t tcp_echoserver_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p
 	}
 	else if(err != ERR_OK) // a non empty frame was received from client but for some reason err != ERR_OK
 	{
-		_PRINTF("WTF111!\n");
+		_PRINTF("SRV err recv!\n");
 		es->p = NULL;
 		pbuf_free(p);
 		return err;
 	}
-	else if(es->state == ES_ACCEPTED)
+	else if(es->state == ES_ACCEPTED || es->state == ES_RECEIVED)
 	{
 		es->state = ES_RECEIVED; /* first data chunk in p->payload */
-		// es->p = p;							 /* store reference to incoming pbuf (chain) */
-		tcp_sent(tpcb, tcp_echoserver_sent); /* initialize LwIP tcp_sent callback function */
-		cb_srv_sock_rx(tpcb, p);
-		pbuf_free(p);
-		// tcp_echoserver_send(tpcb, es);		 /* send back the received data (echo) */
-		return ERR_OK;
-	}
-	else if(es->state == ES_RECEIVED) /* more data received from client and previous data has been already sent*/
-	{
-		cb_srv_sock_rx(tpcb, p);
-		pbuf_free(p);
-		// if(es->p == NULL)
-		// {
-		// 	es->p = p;
-		// 	tcp_echoserver_send(tpcb, es); /* send back received data */
-		// }
-		// else
-		// {
-		// 	struct pbuf *ptr = es->p; /* chain pbufs to the end of what we recv'ed previously  */
-		// 	pbuf_chain(ptr, p);
-		// }
-		return ERR_OK;
-	}
-	else // data received when connection already closed
-	{
-		_PRINTF("CLOSED!\n");
 		tcp_recved(tpcb, p->tot_len);
-		es->p = NULL;
+		cb_srv_sock_rx(tpcb, p);
+		pbuf_free(p);
+		return ERR_OK;
+	}
+	else
+	{
+		tcp_recved(tpcb, p->tot_len);
 		pbuf_free(p);
 		return ERR_OK;
 	}

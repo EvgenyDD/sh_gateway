@@ -39,10 +39,6 @@ int router_add_entry(const char *s)
 	route_cfg_t *rc = &router.route_cfg[router.entries_cnt];
 	memset(&router.routes[router.entries_cnt], 0, sizeof(route_t));
 
-	// %31[^=] - читать до 31 символа, пока не встретится '='
-	// =         - пропустить символ '='
-	// %63[^ ]   - читать до 63 символов, пока не встретится пробел
-	// %n        - записать количество прочитанных байт в offset
 	while(sscanf(ptr, " %31[^=]=%63[^ ]%n", key, val, &offset) == 2)
 	{
 		if(strcmp(key, "id") == 0)

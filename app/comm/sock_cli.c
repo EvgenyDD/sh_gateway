@@ -38,11 +38,26 @@ struct echoclient
 static void tcp_echoclient_connection_close(struct tcp_pcb *tpcb, struct echoclient *es)
 {
 	_PRINTF("CLI close\n");
-	tcp_recv(tpcb, NULL);
-	tcp_sent(tpcb, NULL);
-	tcp_poll(tpcb, NULL, 0);
+	if(tpcb != NULL)
+	{
+		tcp_arg(tpcb, NULL);
+		tcp_recv(tpcb, NULL);
+		tcp_sent(tpcb, NULL);
+		tcp_poll(tpcb, NULL, 0);
+		tcp_err(tpcb, NULL);
+		tcp_close(tpcb);
+	}
 	if(es != NULL) mem_free(es);
-	tcp_close(tpcb);
+}
+
+static void tcp_echoclient_err(void *arg, err_t err)
+{
+	struct echoclient *es = (struct echoclient *)arg;
+	_PRINTF("CLI err: %d\n", err);
+	if(es != NULL)
+	{
+		mem_free(es);
+	}
 }
 
 static void tcp_echoclient_send(struct tcp_pcb *tpcb, struct echoclient *es)
@@ -162,25 +177,18 @@ static err_t tcp_echoclient_connected(void *arg, struct tcp_pcb *tpcb, err_t err
 	{
 		_PRINTF("=>alloc\n");
 		es = (struct echoclient *)mem_malloc(sizeof(struct echoclient));
-
 		if(es != NULL)
 		{
 			es->state = ES_CONNECTED;
 			es->pcb = tpcb;
-			// _PRINTF(":PCB:x%lx (addr x%lx)\n", ((uint32_t)tpcb), ((uint32_t)(tpcb->remote_ip)));
-			sprintf((char *)data, "=> %ld <=\n", (uint32_t)message_count);
-			es->p_tx = pbuf_alloc(PBUF_TRANSPORT, strlen((char *)data), PBUF_POOL);
+			es->p_tx = NULL;
 
-			if(es->p_tx)
-			{
-				pbuf_take(es->p_tx, (char *)data, strlen((char *)data));
-				tcp_arg(tpcb, es);
-				tcp_recv(tpcb, tcp_echoclient_recv);
-				tcp_sent(tpcb, tcp_echoclient_sent);
-				tcp_poll(tpcb, tcp_echoclient_poll, 1);
-				tcp_echoclient_send(tpcb, es);
-				return ERR_OK;
-			}
+			tcp_arg(tpcb, es);
+			tcp_recv(tpcb, tcp_echoclient_recv);
+			tcp_sent(tpcb, tcp_echoclient_sent);
+			tcp_poll(tpcb, tcp_echoclient_poll, 1);
+			tcp_err(tpcb, tcp_echoclient_err);
+			return ERR_OK;
 		}
 		else
 		{
@@ -220,7 +228,7 @@ void sock_cli_poll(sock_cli_t *c, uint32_t diff_ms)
 	bool nc = true;
 	if(c->inst != NULL)
 	{
-		if(sock_cli_get_state(c) == ES_CONNECTED)
+		if(c->inst->state == ESTABLISHED)
 		{
 			nc = false;
 		}
@@ -232,7 +240,12 @@ void sock_cli_poll(sock_cli_t *c, uint32_t diff_ms)
 		{
 			_PRINTF("TO, Reconnecting...\n");
 			c->timeout_cnt = 0;
-			tcp_echoclient_connection_close(c->inst, NULL);
+			if(c->inst != NULL)
+			{
+				struct echoclient *es = (struct echoclient *)c->inst->callback_arg;
+				tcp_echoclient_connection_close(c->inst, es);
+			}
+
 			c->inst = tcp_new();
 			if(c->inst != NULL)
 			{
@@ -244,6 +257,28 @@ void sock_cli_poll(sock_cli_t *c, uint32_t diff_ms)
 			c->timeout_cnt += diff_ms;
 		}
 	}
+}
+
+int sock_cli_send_data(sock_cli_t *c, const uint8_t *payload, size_t len)
+{
+	if(c->inst == NULL || sock_cli_get_state(c) != ES_CONNECTED) return -1;
+	struct echoclient *es = (struct echoclient *)c->inst->callback_arg;
+	if(es == NULL) return -2;
+
+	struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, len, PBUF_POOL);
+	if(!p) return -3;
+	pbuf_take(p, payload, len);
+
+	if(es->p_tx == NULL)
+	{
+		es->p_tx = p;
+		tcp_echoclient_send(c->inst, es);
+	}
+	else
+	{
+		pbuf_chain(es->p_tx, p);
+	}
+	return 0;
 }
 
 int sock_cli_get_state(sock_cli_t *c)

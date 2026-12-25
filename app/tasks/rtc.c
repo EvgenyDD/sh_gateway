@@ -105,3 +105,109 @@ const char *mcu_rtc_weekday(uint8_t weekday)
 	if(weekday == 7) return "SUN";
 	return "undef";
 }
+
+// (2000..2099) -> Unix timestamp (from 01.01.1970 00:00:00 UTC)
+uint32_t dt_to_unix(const rtc_dt_t *dt)
+{
+	int32_t y = (int32_t)dt->year + 2000;
+	int32_t m = (int32_t)dt->month;
+	int32_t d = (int32_t)dt->day;
+
+	y -= (m <= 2);
+	int32_t era = y / 400;
+	uint32_t yoe = (uint32_t)(y - era * 400);
+	uint32_t doy = (153U * (uint32_t)(m + (m > 2 ? -3 : 9)) + 2U) / 5U + (uint32_t)d - 1U;
+	uint32_t doe = yoe * 365U + yoe / 4U - yoe / 100U + doy;
+	int32_t days = era * 146097 + (int32_t)doe - 719468;
+
+	return (uint32_t)days * 86400U +
+		   (uint32_t)dt->hour * 3600U +
+		   (uint32_t)dt->min * 60U +
+		   (uint32_t)dt->sec;
+}
+
+// Unix timestamp -> (2000..2099)
+void unix_to_dt(uint32_t unix_sec, rtc_dt_t *dt)
+{
+	uint32_t days = unix_sec / 86400U;
+	uint32_t rem = unix_sec % 86400U;
+
+	dt->hour = (uint8_t)(rem / 3600U);
+	rem %= 3600U;
+	dt->min = (uint8_t)(rem / 60U);
+	dt->sec = (uint8_t)(rem % 60U);
+
+	dt->wday = (uint8_t)(((days + 3U) % 7U) + 1U);
+
+	int32_t z = (int32_t)days + 719468;
+	int32_t era = z / 146097;
+	uint32_t doe = (uint32_t)(z - era * 146097);
+	uint32_t yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+	int32_t y = (int32_t)yoe + era * 400;
+	uint32_t doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+	uint32_t mp = (5U * doy + 2U) / 153U;
+
+	dt->day = (uint8_t)(doy - (153U * mp + 2U) / 5U + 1U);
+	dt->month = (uint8_t)(mp + (mp < 10U ? 3U : -9U));
+	y += (dt->month <= 2U);
+
+	dt->year = (y >= 2000) ? (uint8_t)(y - 2000) : 0;
+}
+
+uint64_t rtc_get_unix_ms(void) // Unix Epoch UTC
+{
+	RTC_TimeTypeDef rtc_time;
+	RTC_DateTypeDef rtc_date;
+	uint32_t ssr1, ssr2;
+
+	do
+	{
+		ssr1 = RTC_GetSubSecond();
+		RTC_GetTime(RTC_Format_BIN, &rtc_time);
+		RTC_GetDate(RTC_Format_BIN, &rtc_date);
+		ssr2 = RTC_GetSubSecond();
+	} while(ssr1 != ssr2);
+
+	rtc_dt_t dt = {
+		.year = rtc_date.RTC_Year,
+		.month = rtc_date.RTC_Month,
+		.day = rtc_date.RTC_Date,
+		.wday = rtc_date.RTC_WeekDay,
+		.hour = rtc_time.RTC_Hours,
+		.min = rtc_time.RTC_Minutes,
+		.sec = rtc_time.RTC_Seconds};
+
+	uint32_t unix_sec = dt_to_unix(&dt);
+
+	uint32_t prediv_s = (RTC->PRER & 0x7FFFU);
+	uint32_t ms = 0;
+	if(ssr1 <= prediv_s)
+	{
+		ms = ((prediv_s - ssr1) * 1000U) / (prediv_s + 1U);
+	}
+
+	return (uint64_t)unix_sec * 1000ULL + (uint64_t)ms;
+}
+
+void rtc_set_from_ntp_ms(uint64_t ntp_unix_ms)
+{
+	uint32_t unix_sec = (uint32_t)((ntp_unix_ms + 500ULL) / 1000ULL);
+
+	rtc_dt_t dt;
+	unix_to_dt(unix_sec, &dt);
+
+	RTC_TimeTypeDef rtc_time = {0};
+	rtc_time.RTC_H12 = RTC_H12_AM;
+	rtc_time.RTC_Hours = dt.hour;
+	rtc_time.RTC_Minutes = dt.min;
+	rtc_time.RTC_Seconds = dt.sec;
+
+	RTC_DateTypeDef rtc_date = {0};
+	rtc_date.RTC_Year = dt.year;
+	rtc_date.RTC_Month = dt.month;
+	rtc_date.RTC_Date = dt.day;
+	rtc_date.RTC_WeekDay = dt.wday;
+
+	RTC_SetTime(RTC_Format_BIN, &rtc_time);
+	RTC_SetDate(RTC_Format_BIN, &rtc_date);
+}

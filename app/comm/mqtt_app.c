@@ -31,7 +31,7 @@ typedef struct
 	mqtt_msg_t storage[MQTT_QUEUE_SIZE];
 	volatile uint8_t head;
 	volatile uint8_t tail;
-	volatile bool is_sending; // Флаг, занят ли lwIP отправкой прямо сейчас
+	volatile bool is_sending; // lwIP is sending
 } mqtt_queue_t;
 
 mqtt_dbg_t mqtt_dbg = {0};

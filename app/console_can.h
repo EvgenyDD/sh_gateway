@@ -212,10 +212,8 @@ static void sdo_rd_cb(const char *arg, int l, int *ret)
 				memcpy(&_u32, data, 4);
 				memcpy(&f, data, 4);
 
-				// Печатаем целые числа
 				_PRINTF(" | (u32:%lu, i32:%ld", _u32, _i32);
 
-				// Проверяем float на валидность (не NaN и не Inf)
 				if(isfinite(f))
 				{
 					_PRINTF(", float:%f)", f);

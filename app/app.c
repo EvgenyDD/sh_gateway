@@ -37,6 +37,7 @@
 extern uint32_t test_v2, can_rx_msg;
 
 extern uint32_t ir_min, ir_max;
+bool log_test = false;
 
 #define SYSTICK_IN_US (168000000 / 1000000)
 #define SYSTICK_IN_MS (168000000 / 1000)
@@ -66,6 +67,8 @@ uint16_t g_cfg_pending_can_baud = 500; /* read from dip switches or nonvolatile 
 
 volatile uint64_t system_time = 0;
 volatile uint32_t sys_time_u32 = 0;
+static volatile int64_t rtc_offset_ms = 0;
+
 struct
 {
 	uint32_t tick, td_us;
@@ -96,6 +99,32 @@ config_entry_t g_device_config[] = {
 	{"mqtt_cfg", sizeof(router.route_cfg), 0, router.route_cfg},
 };
 const uint32_t g_device_config_count = sizeof(g_device_config) / sizeof(g_device_config[0]);
+
+uint64_t systime_get_td(void)
+{
+	__disable_irq();
+	uint64_t sys = system_time;
+	int64_t off = rtc_offset_ms;
+	__enable_irq();
+	return (uint64_t)((int64_t)sys + off);
+}
+
+void time_sync_from_ntp(uint64_t ntp_unix_ms);
+void time_sync_from_ntp(uint64_t ntp_unix_ms)
+{
+	rtc_set_from_ntp_ms(ntp_unix_ms);
+	__disable_irq();
+	rtc_offset_ms = (int64_t)ntp_unix_ms - (int64_t)system_time;
+	__enable_irq();
+}
+
+static void time_init_from_rtc(void)
+{
+	uint64_t rtc_ms = rtc_get_unix_ms();
+	__disable_irq();
+	rtc_offset_ms = (int64_t)rtc_ms - (int64_t)system_time;
+	__enable_irq();
+}
 
 void delay_ms(volatile uint32_t delay_ms)
 {
@@ -209,7 +238,7 @@ __attribute__((noreturn)) void main(void)
 	poe_switcher_init();
 	mains_sense_init();
 
-	// logger_init();
+	logger_init();
 
 	uint32_t crc = crc32((const uint8_t *)g_uid, 12);
 	ethernetif_cfg_mac()[3] = (crc >> 16) & 0xFF;
@@ -338,6 +367,14 @@ __attribute__((noreturn)) void main(void)
 				CO_process_TPDO(CO, sync_was, diff_us, NULL);
 				lss_cb_poll(&lss_obj, diff_us);
 
+				bool first_run = false;
+				if(system_time != 0 && first_run == false)
+				{
+					first_run = true;
+					logger_log("GW restart");
+					time_init_from_rtc();
+				}
+
 				system_time += diff_ms;
 				sys_time_u32 += diff_ms;
 				LwIP_periodic_handle(diff_ms);
@@ -386,6 +423,32 @@ __attribute__((noreturn)) void main(void)
 				co_cache_poll(diff_ms);
 				router_poll(diff_ms);
 				mqtt_app_poll(diff_ms);
+
+				if(log_test)
+				{
+					static uint32_t ltd = 0;
+					ltd += diff_ms;
+					if(ltd >= 100)
+					{
+						ltd = 0;
+
+						const char charset[] = "abcdefghijklmnopqrstuvwxyz"
+											   "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+											   "0123456789";
+						int length = 8 + rand() % (32 - 8 + 1);
+						size_t charset_size = sizeof(charset) - 1;
+						char buffer[33];
+
+						for(int i = 0; i < length; i++)
+						{
+							int key = rand() % charset_size;
+							buffer[i] = charset[key];
+						}
+						buffer[length] = '\0';
+						static uint32_t msgc = 0;
+						logger_log("MSG %ld: %s", msgc++, buffer);
+					}
+				}
 
 				static bool prev_mains_sw_0 = false;
 				if(prev_mains_sw_0 != mains_sense_is_on(0))

@@ -20,6 +20,8 @@ typedef struct
 	} can;
 } diag_t;
 
+uint64_t systime_get_td(void);
+
 extern diag_t diag;
 
 #endif // APP_H__

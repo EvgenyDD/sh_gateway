@@ -13,6 +13,7 @@
 #include "fram.h"
 #include "fw_header.h"
 #include "load_switcher.h"
+#include "logger.h"
 #include "lss_helper.h"
 #include "lwip/stats.h"
 #include "mains_sense.h"
@@ -28,6 +29,8 @@
 #include "sock_cli.h"
 #include <ctype.h>
 #include <string.h>
+
+extern bool log_test;
 
 extern uint32_t pdo_rx_cnt;
 extern uint32_t lwip_assert_counter;
@@ -486,6 +489,53 @@ static void route_cb(const char *arg, int l, int *ret)
 	}
 }
 
+static const char *ts_to_datetime_str(uint64_t ts_ms)
+{
+	static char buf[28]; // "2026-12-24 17:50:12.345"
+	uint32_t unix_sec = (uint32_t)(ts_ms / 1000ULL);
+	uint32_t ms = (uint32_t)(ts_ms % 1000ULL);
+
+	rtc_dt_t dt;
+	unix_to_dt(unix_sec, &dt);
+
+	snprintf(buf, sizeof(buf), "20%02u-%02u-%02u %02u:%02u:%02u.%03lu",
+			 dt.year, dt.month, dt.day,
+			 dt.hour, dt.min, dt.sec,
+			 (unsigned long)ms);
+	return buf;
+}
+
+static void log_cb(const char *arg, int l, int *ret)
+{
+	int r = 0;
+	uint32_t ne = logger_get_entry_count();
+	uint64_t ts_now = systime_get_td() & 0xFFFFFFFFFFFFULL;
+	_PRINTF("LOG: %ld entries | T=%llu (%s)\n", ne, ts_now, ts_to_datetime_str(ts_now));
+	int n = sscanf(arg, "%d", &r);
+	if(n != 1)
+	{
+		r = ne - 1;
+	}
+	if(r == -1)
+	{
+		int sts = logger_erase();
+		_PRINTF("Status erase: %d\n", sts);
+		log_test = false;
+		return;
+	}
+	uint32_t seq = 0;
+	uint64_t ts;
+	const char *txt = logger_get_entry(r, &seq, &ts);
+	if(txt == NULL)
+	{
+		_PRINTF("LOG %d get fault!\n", r);
+	}
+	else
+	{
+		_PRINTF("LOG %d: seq: %ld:\n%s -%s-\n", r, seq, ts_to_datetime_str(ts), txt);
+	}
+}
+
 const console_cmd_t console_cmd[] = {
 	{"fw", fw_cb},
 	{"info", info_cb},
@@ -535,6 +585,7 @@ const console_cmd_t console_cmd[] = {
 
 	{"mqtt", mqtt_sts_cb},
 	{"route", route_cb},
+	{"log", log_cb},
 };
 
 const uint32_t console_cmd_sz = sizeof(console_cmd) / sizeof(console_cmd[0]);
